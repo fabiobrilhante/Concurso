@@ -8,6 +8,67 @@ import database as db
 st.set_page_config(page_title="Controle de Estudos", layout="wide")
 db.init_db()
 
+# Gerenciamento de Sessão de Login
+if "user_id" not in st.session_state:
+    st.session_state.user_id = None
+if "username" not in st.session_state:
+    st.session_state.username = None
+
+# TELA DE LOGIN / CADASTRO (Caso não esteja logado)
+if st.session_state.user_id is None:
+    st.title("Painel de Controle de Estudos - Acesso")
+    
+    tab_login, tab_cadastro = st.tabs(["Entrar", "Criar Conta"])
+    
+    with tab_login:
+        st.subheader("Fazer Login")
+        with st.form("form_login"):
+            usuario_input = st.text_input("Usuário")
+            senha_input = st.text_input("Senha", type="password")
+            submitted_login = st.form_submit_button("Entrar")
+            
+            if submitted_login:
+                user_id = db.autenticar_usuario(usuario_input, senha_input)
+                if user_id:
+                    st.session_state.user_id = user_id
+                    st.session_state.username = usuario_input
+                    st.success("Login realizado com sucesso!")
+                    st.rerun()
+                else:
+                    st.error("Usuário ou senha incorretos.")
+                    
+    with tab_cadastro:
+        st.subheader("Criar Nova Conta")
+        with st.form("form_cadastro"):
+            novo_usuario = st.text_input("Escolha um Usuário")
+            nova_senha = st.text_input("Escolha uma Senha", type="password")
+            submitted_cad = st.form_submit_button("Cadastrar")
+            
+            if submitted_cad:
+                if novo_usuario.strip() and nova_senha.strip():
+                    sucesso = db.cadastrar_usuario(novo_usuario, nova_senha)
+                    if sucesso:
+                        st.success("Conta criada com sucesso! Vá na aba 'Entrar'.")
+                    else:
+                        st.error("Este nome de usuário já existe. Escolha outro.")
+                else:
+                    st.error("Preencha todos os campos.")
+                    
+    st.stop() # Para a execução aqui se não estiver logado
+
+# ==========================================
+# APLICATIVO PRINCIPAL (Usuário Logado)
+# ==========================================
+user_id = st.session_state.user_id
+
+# Barra lateral com dados do usuário e botão de sair
+with st.sidebar:
+    st.write(f"Logado como: **{st.session_state.username}**")
+    if st.button("Sair da Conta"):
+        st.session_state.user_id = None
+        st.session_state.username = None
+        st.rerun()
+
 if "rodando" not in st.session_state:
     st.session_state.rodando = False
 if "inicio_timestamp" not in st.session_state:
@@ -106,6 +167,7 @@ with aba_timer:
         segundos_finais = int(st.session_state.tempo_acumulado)
         if segundos_finais > 0 and materia_atual.strip():
             db.registrar_sessao(
+                user_id,
                 materia_atual, 
                 conteudo_atual, 
                 segundos_finais, 
@@ -135,14 +197,14 @@ with aba_metricas:
             horizontal=True
         )
     with col_botao_m:
-        st.write("") # espaçamento visual
-        if st.button("Zerar Histórico de Estudos", type="secondary"):
-            db.zerar_historico_sessoes()
-            st.success("Histórico zerado com sucesso!")
+        st.write("")
+        if st.button("Zerar Meu Histórico", type="secondary"):
+            db.zerar_historico_sessoes(user_id)
+            st.success("Histórico zerado!")
             time.sleep(1)
             st.rerun()
 
-    dados = db.obter_sessoes()
+    dados = db.obter_sessoes(user_id)
     
     if not dados:
         st.info("Nenhuma sessão de estudo registrada até o momento.")
@@ -232,7 +294,7 @@ with aba_resumos:
             
             if st.form_submit_button("Salvar Resumo"):
                 if r_materia.strip() and r_conteudo.strip():
-                    db.adicionar_resumo(r_materia, r_titulo, r_conteudo)
+                    db.adicionar_resumo(user_id, r_materia, r_titulo, r_conteudo)
                     st.success("Resumo salvo com sucesso.")
                     st.rerun()
                 else:
@@ -240,7 +302,7 @@ with aba_resumos:
                     
     with col_lista_res:
         st.subheader("Banco de Resumos e Revisões")
-        resumos = db.obter_resumos()
+        resumos = db.obter_resumos(user_id)
         
         if not resumos:
             st.info("Nenhum resumo cadastrado ainda.")
@@ -259,7 +321,7 @@ with aba_resumos:
                     c_txt.write(r_txt)
                     
                     if c_btn.button("Excluir", key=f"del_res_{r_id}"):
-                        db.deletar_resumo(r_id)
+                        db.deletar_resumo(r_id, user_id)
                         st.rerun()
 
 # ==========================================
@@ -277,7 +339,7 @@ with aba_agenda:
             
             if st.form_submit_button("Salvar na Agenda"):
                 if ag_nota.strip():
-                    db.adicionar_alerta(ag_data.strftime("%Y-%m-%d"), ag_materia, ag_nota)
+                    db.adicionar_alerta(user_id, ag_data.strftime("%Y-%m-%d"), ag_materia, ag_nota)
                     st.success("Alerta registrado.")
                     st.rerun()
                 else:
@@ -285,7 +347,7 @@ with aba_agenda:
                     
     with col_lista_ag:
         st.subheader("Alertas e Revisões Programadas")
-        alertas = db.obter_alertas()
+        alertas = db.obter_alertas(user_id)
         
         if not alertas:
             st.info("Nenhum alerta agendado.")
@@ -309,9 +371,9 @@ with aba_agenda:
                     
                     label_check = "Reabrir" if a_conc == 1 else "Concluir"
                     if c_btn1.button(label_check, key=f"chk_{a_id}"):
-                        db.alternar_status_alerta(a_id, a_conc)
+                        db.alternar_status_alerta(a_id, user_id, a_conc)
                         st.rerun()
                         
                     if c_btn2.button("Excluir", key=f"del_{a_id}"):
-                        db.deletar_alerta(a_id)
+                        db.deletar_alerta(a_id, user_id)
                         st.rerun()
